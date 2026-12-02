@@ -6,7 +6,7 @@ export function createBot(context, { logger = console } = {}) {
     intents: [GatewayIntentBits.Guilds],
     presence: { status: 'online' },
     allowedMentions: { parse: [], repliedUser: false },
-    rest: { timeout: 15_000, retries: 2, rejectOnRateLimit: () => true },
+    rest: { timeout: 15_000, retries: 2 },
   });
   client.on(Events.InteractionCreate, createInteractionHandler({ ...context, client }, { logger }));
   client.on(Events.Error, () => logger.error('Discord client error. Check connectivity.'));

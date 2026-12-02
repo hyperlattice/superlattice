@@ -9,7 +9,6 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test",
-    "preview": "node scripts/notify.mjs --dry-run",
     "deploy-commands": "node --env-file-if-exists=.env bot/register.mjs"
   },
   "dependencies": {

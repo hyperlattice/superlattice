@@ -1,51 +1,40 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DeliveryStore } from './lib/deliveries.mjs';
 import { readConfig } from './lib/config.mjs';
-import { createApplication } from './lib/application.mjs';
-import { createBot } from './bot/client.mjs';
+import { createBot, connectBot } from './bot/client.mjs';
+import { fetchSubmissionChannel } from './bot/channel.mjs';
 
 async function main() {
-  if (process.argv.includes('--retry-failed')) {
-    const directory = process.env.DATA_DIR || './data';
-    mkdirSync(directory, { recursive: true });
-    const store = new DeliveryStore(join(directory, 'deliveries.sqlite'));
-    try { console.log(`Requeued ${store.retryFailed()} failed deliveries.`); } finally { store.close(); }
-    return;
-  }
   const config = readConfig();
-  mkdirSync(config.directory, { recursive: true });
-  const store = new DeliveryStore(join(config.directory, 'deliveries.sqlite'));
-  let app;
-  const client = createBot({ config, startedAt: Date.now(), receiverStatus: () => app.receiverStatus() });
-  app = createApplication({ config, client, store });
-  let stopping = false;
+  const client = createBot({ config });
+  const controller = new AbortController();
+  let shutdown;
+
   const stop = () => {
-    if (stopping) return;
-    stopping = true;
-    // Leave pending work durable if an external request never settles.
-    const deadline = setTimeout(() => {
-      console.error('Shutdown deadline exceeded; pending deliveries will resume on restart.');
-      process.exit(1);
-    }, 150_000);
-    deadline.unref();
-    app.stop().catch(() => {
-      console.error('Unable to shut down cleanly.'); process.exitCode = 1;
-    }).finally(() => clearTimeout(deadline));
+    if (shutdown) return shutdown;
+    controller.abort();
+    shutdown = client.destroy().catch(() => {
+      console.error('Unable to disconnect from Discord cleanly.');
+      process.exitCode = 1;
+    });
+    return shutdown;
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  try { await app.start(); } catch {
-    if (!stopping) {
+
+  try {
+    await connectBot(client, config, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    await fetchSubmissionChannel(client, config);
+    if (!controller.signal.aborted) console.log('Discord bot online. Ready for /submit pr and /submit issue.');
+  } catch {
+    if (!controller.signal.aborted) {
       process.exitCode = 1;
-      console.error('Startup failed. Check bot credentials, application/channel IDs, permissions, network and storage.');
+      console.error('Startup failed. Check bot credentials, application and channel IDs, channel permissions, and connectivity.');
     }
-    await app.stop();
+    await stop();
   }
 }
 
 main().catch(error => {
-  // Configuration errors contain variable names only, never their values.
-  console.error(error.message?.match(/^(DISCORD_|GITHUB_|PORT )/) ? error.message : 'Application failed to start. Check configuration and storage.');
+  console.error(/^(DISCORD_|GITHUB_)/.test(error.message) ? error.message : 'Application failed to start.');
   process.exitCode = 1;
 });
