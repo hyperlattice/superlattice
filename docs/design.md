@@ -1,7 +1,7 @@
 # Superlattice application design
 
-The bot uses the Discord Gateway with the Guilds intent. One process validates configuration, connects to Discord, checks access to the destination channel, and handles slash commands and button clicks. Command registration runs separately and bulk replaces the commands for the chosen scope.
+A single process runs the Discord client and receives GitHub organization webhooks over HTTP. It validates the raw-body signature and repository owner before using the event. PR opened and review-requested events carry requested users and teams. Issue opened events carry assignees.
 
-The submit command validates the GitHub link against the configured organization and checks the optional Loom URL. It fetches the original author's GitHub login from the Issues or Pull Requests API. The command sends an embed and action button in a single Discord message and allows mentions only for the author's mapped Discord account and the explicit CC. If GitHub cannot verify the item, the command responds privately and stops before posting.
+Direct recipients are matched case-insensitively against the GitHub-to-Discord mapping. For a team review request, the bot first resolves team membership through the GitHub API. Only mapped users can be added to the Discord mention allowlist.
 
-A button click fetches the current Discord message to check whether it is already handled. The bot serializes updates to each message within the process and disables the button in the same edit that records the actor. Discord stores the result, so it survives a bot restart. Run one bot process per Discord application to preserve this behavior. GitHub reviews and issue state are managed separately in GitHub.
+SQLite records newly seen recipients and queues the Discord message in one transaction. A reviewer listed in both a PR opened and a review-requested event is pinged once. Discord message delivery uses a stable nonce for retries, and sent payloads are removed from the queue. Run one bot process per volume.

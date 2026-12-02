@@ -1,39 +1,28 @@
 # Superlattice
 
-Superlattice collects GitHub PRs and issues in a Discord channel for teammates to review.
+Superlattice posts a Discord ping when a Hyperlattice pull request requests a reviewer or a new GitHub issue has an assignee.
 
-- Run `/submit pr` with a PR link, or `/submit issue` with an issue link. Both commands accept an optional Loom share link, context, and one Discord user to CC.
-- The bot looks up the original author on GitHub and pings their mapped Discord account, plus any CC. An author without a mapping gets no automatic ping. The submitter gets a private link to the Discord post.
-- Use **Approve** on a PR or **Acknowledge** on an issue. The post records the first person who clicks, then disables the button. These actions update the Discord post only. Use a Discord thread on the post for discussion.
+- On PR open, the bot pings the requested reviewers. It also handles GitHub's separate review-request event so reviewers added after the PR opens receive a ping.
+- On issue open, the bot pings the issue's assignees. GitHub has review requests for PRs and assignees for issues.
+- The bot pings mapped Discord users once per PR or issue and includes a link to GitHub. Add GitHub-to-Discord mappings in [lib/github.mjs](lib/github.mjs).
 
 ## Setup
 
-Use Node.js 24 and a Discord application installed with the `bot` and `applications.commands` scopes. In the submission channel, give the bot **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History**. Leave the application's **Interactions Endpoint URL** empty to use the Discord Gateway.
+Use Node.js 24 and a Discord application installed with the `bot` scope. Give it **View Channel** and **Send Messages** in the destination channel.
 
 ```sh
 npm ci
 cp .env.example .env
 chmod 600 .env
-# Fill in .env before running the following commands.
-npm run deploy-commands
+openssl rand -hex 32
+# Set the Discord credentials, destination channel, and generated webhook secret in .env.
 npm start
 ```
 
-| Variable | Meaning |
-| --- | --- |
-| `DISCORD_BOT_TOKEN` | Required bot token from the Discord Developer Portal |
-| `DISCORD_CLIENT_ID` | Required Discord application ID |
-| `DISCORD_CHANNEL_ID` | Required destination text channel. Submissions are accepted from its server |
-| `DISCORD_GUILD_ID` | Optional server ID for guild-scoped command registration. Leave blank for global registration |
-| `GITHUB_ORGANIZATION` | Organization for submitted GitHub links, defaults to `hyperlattice` |
-| `GITHUB_TOKEN` | Required for private repositories. Use a fine-grained token with **Issues** and **Pull requests** read permissions for the repositories the bot handles |
+Create an organization webhook with the **Issues** and **Pull requests** events. Set its public HTTPS URL to `https://YOUR-HOST/github/webhook`, its content type to `application/json`, and its secret to `GITHUB_WEBHOOK_SECRET`. The [Raspberry Pi guide](docs/raspberry-pi.md) covers Docker and the public endpoint.
 
-Keep `.env` private. The GitHub-to-Discord author mappings are in [lib/github.mjs](lib/github.mjs).
+Set `GITHUB_TOKEN` to a token with organization **Members** read access if you request GitHub teams as reviewers. Direct review requests and issue assignments use the signed webhook payload. Notifications include only users with Discord mappings.
 
-`npm run deploy-commands` replaces this application's commands in the selected scope. Rerun it after updating the command definitions. If moving between guild and global registration, run `npm run deploy-commands -- --clear` with the old scope first.
+If you installed the previous commands, run `npm run clear-commands` with the same application and guild scope you used to register them.
 
-For Docker, Discord setup, and migration from the previous GitHub webhook receiver, see the [Raspberry Pi guide](docs/raspberry-pi.md).
-
-## Testing
-
-Run `npm test` to check command registration, author lookup and pings, link validation, and button handling with mocked Discord and GitHub interactions.
+Run `npm test` to verify notification routing, deduplication, webhook verification, and delivery retries.

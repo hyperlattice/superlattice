@@ -29,15 +29,12 @@ sudo docker compose version
 
 Use `sudo docker` if your account does not have Docker access. Commands below use `sudo` consistently. The Pi must remain powered and have internet access for continuous operation.
 
-## Create and invite the Discord bot
+## Configure Discord and start the bot
 
-1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and copy its Application ID to `DISCORD_CLIENT_ID`.
-2. Open **Bot** and copy the bot token to `DISCORD_BOT_TOKEN`. Leave privileged intents disabled and the **Interactions Endpoint URL** empty. The bot receives events over the Discord Gateway.
-3. Install it with the `bot` and `applications.commands` scopes. Grant **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** in the submissions channel.
-4. Enable **Developer Mode** under **Settings → Advanced** in Discord. Right-click the destination text channel and choose **Copy Channel ID** for `DISCORD_CHANNEL_ID`. To register commands in that server, set `DISCORD_GUILD_ID` using **Copy Server ID**.
-5. For private repositories, set `GITHUB_TOKEN` to a fine-grained GitHub token with **Issues** and **Pull requests** read permissions on those repositories. The bot uses it to identify the original author.
-
-## Configure and start
+1. Create a Discord application in the [Discord Developer Portal](https://discord.com/developers/applications) and put its Application ID and bot token in `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN`.
+2. Install the bot in your server with the `bot` scope. Give it **View Channel** and **Send Messages** in the destination channel. Leave privileged intents disabled.
+3. Enable Developer Mode in Discord, then copy the channel ID into `DISCORD_CHANNEL_ID`. You can also set `DISCORD_GUILD_ID` to restrict the destination to that server.
+4. Generate a webhook secret with `openssl rand -hex 32` and set `GITHUB_WEBHOOK_SECRET`. If GitHub teams can be requested as reviewers, set `GITHUB_TOKEN` with organization **Members** read access.
 
 ```sh
 git clone https://github.com/hyperlattice/superlattice.git
@@ -45,20 +42,64 @@ cd superlattice
 cp .env.example .env
 chmod 600 .env
 nano .env
-sudo docker compose build
-sudo docker compose run --rm --no-deps discordbot npm run deploy-commands
-sudo docker compose up -d
-sudo docker compose logs --tail=100
+sudo docker compose up -d --build
+curl --fail http://127.0.0.1:3000/healthz
 ```
 
-Try `/submit pr` and `/submit issue` in the destination server. Check that each message appears in the configured channel, that the **Approve** and **Acknowledge** buttons record a click, and that a mapped GitHub author receives a ping. Allow members to create and participate in public threads in that channel if they need threaded discussion.
+When upgrading from the slash-command version, clear the old commands with the same `DISCORD_GUILD_ID` setting used to install them.
 
-If the commands are missing, check the installation scopes and server ID, verify that members can use application commands, then rerun registration. Global commands can take time to propagate. If startup fails, check the application credentials, channel ID, bot membership, and channel permissions in Discord.
+```sh
+sudo docker compose run --rm --no-deps discordbot npm run clear-commands
+```
 
-## Upgrade from the GitHub webhook receiver
+## Give GitHub a public HTTPS endpoint
 
-Keep the existing Discord credentials and destination channel. Grant the bot **Read Message History**, then rebuild and register the commands again in the same scope to remove the old slash commands.
+GitHub cannot call a private LAN address or a Tailscale-only address. Use a public HTTPS reverse proxy or Tailscale Funnel. The Compose port is bound to the Pi's localhost interface so it is available to a local tunnel without opening the port on your LAN.
 
-Remove the organization webhook that points to this bot. If the old bot was the only service using its public tunnel, remove that tunnel as well. The new container uses outbound Discord and GitHub connections. Compose no longer mounts the old `deliveries` volume. It remains on disk unless separately removed, and any pending automatic alerts there stay unsent.
+For Tailscale Funnel:
 
-After changing `.env`, recreate the container with `sudo docker compose up -d --force-recreate`. A restart alone uses the old environment.
+1. Install Tailscale on the Pi and sign in, following [Tailscale's Linux instructions](https://tailscale.com/download/linux).
+2. Run:
+
+   ```sh
+   sudo tailscale funnel --bg 3000
+   sudo tailscale funnel status
+   ```
+
+3. Follow any prompts to enable HTTPS and Funnel for your tailnet. Copy the public HTTPS URL shown by Tailscale, such as `https://your-pi.your-tailnet.ts.net`.
+4. From a different device, confirm that `https://your-pi.your-tailnet.ts.net/healthz` returns `ok`.
+
+The `--bg` option keeps Funnel configured in the background and resumes after a restart. Keep the Pi's Tailscale service running. Funnel makes the endpoint public; GitHub signatures protect webhook submissions. See [Funnel requirements](https://tailscale.com/docs/features/tailscale-funnel) and [the Funnel command reference](https://tailscale.com/docs/reference/tailscale-cli/funnel).
+
+If you already have a domain and HTTPS reverse proxy, forward `/github/webhook` to `http://127.0.0.1:3000/github/webhook` and preserve the raw body and GitHub headers. Do not put a login page in front of that path.
+
+## Create one organization webhook
+
+Open [Hyperlattice organization webhook settings](https://github.com/organizations/hyperlattice/settings/hooks), then select **Add webhook**. You must be an organization owner.
+
+| Setting | Value |
+| --- | --- |
+| Payload URL | `https://YOUR-PUBLIC-HOST/github/webhook` |
+| Content type | `application/json` |
+| Secret | The exact `GITHUB_WEBHOOK_SECRET` from the Pi's `.env` |
+| SSL verification | Enable |
+| Events | Select individual events: **Issues** and **Pull requests** |
+| Active | Checked |
+
+Create the webhook in the organization settings, not an individual repository. It covers all repositories owned by Hyperlattice, including private repositories and repositories created later. The receiver uses repository-owner checks, so transferred-out repositories are rejected.
+
+GitHub calls the Pi at `/github/webhook`; the Pi queues notifications and sends them through the Discord bot account.
+
+## Verify delivery
+
+1. Open the organization webhook's **Recent Deliveries** and confirm the signed `ping` returns `pong`.
+2. Open a PR and request a mapped reviewer. Open an issue with a mapped assignee. Check the destination channel for a ping with the corresponding GitHub link.
+3. If delivery fails, check the webhook response and `sudo docker compose logs --tail=100`. A team lookup failure returns HTTP 503. Check the token's organization membership access and redeliver the webhook after fixing it.
+
+The bot retries queued Discord messages. After fixing a persistent delivery failure, requeue failed messages with:
+
+```sh
+sudo docker compose exec discordbot node server.mjs --retry-failed
+```
+
+Keep the `deliveries` volume to retain queued notifications and per-user deduplication. The queue uses `reviewer-notifications.sqlite`, so alerts queued by the earlier generic webhook bot are not replayed. After changing `.env`, run `sudo docker compose up -d --force-recreate`.

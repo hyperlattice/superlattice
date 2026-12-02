@@ -1,14 +1,12 @@
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { createInteractionHandler } from './interactions.mjs';
 
-export function createBot(context, { logger = console } = {}) {
+export function createBot({ logger = console } = {}) {
   const client = new Client({
     intents: [GatewayIntentBits.Guilds],
     presence: { status: 'online' },
     allowedMentions: { parse: [], repliedUser: false },
     rest: { timeout: 15_000, retries: 2 },
   });
-  client.on(Events.InteractionCreate, createInteractionHandler({ ...context, client }, { logger }));
   client.on(Events.Error, () => logger.error('Discord client error. Check connectivity.'));
   client.on(Events.ShardError, () => logger.error('Discord Gateway connection error.'));
   client.on(Events.ShardDisconnect, () => logger.warn('Discord Gateway disconnected; awaiting reconnection.'));

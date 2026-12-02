@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
     "test": "node --test",
-    "deploy-commands": "node --env-file-if-exists=.env bot/register.mjs"
+    "clear-commands": "node --env-file-if-exists=.env bot/register.mjs"
   },
   "dependencies": {
     "discord.js": "14.28.1"
