@@ -12,6 +12,6 @@
     "clear-commands": "node --env-file-if-exists=.env bot/register.mjs"
   },
   "dependencies": {
-    "discord.js": "14.28.1"
+    "discord.js": "14.29.0"
   }
 }
